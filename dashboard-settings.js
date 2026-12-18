@@ -4,7 +4,8 @@ window.TEMP_PROBE_DASHBOARD = {
   temperatureDecimals: 0,
   defaultGraphHours: 6, // 1, 6, 24, or 168 (7 days)
   showMqttSettings: false,
-  probes: { a: true, b: true, c: false, d: false },
+  // Show each probe independently. This test deployment uses A and B.
+  probes: { a: true, b: true, c: false, d: false, e: false, f: false, g: false, h: false },
   trend: {
     enabled: true,
     windowMinutes: 15,

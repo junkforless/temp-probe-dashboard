@@ -1,5 +1,8 @@
 'use strict';
-const $=id=>document.getElementById(id), keys=['a','b','c','d'], colors=['#60d4b8','#f5ae64','#83baff','#d6a6ff'];
+const $=id=>document.getElementById(id);
+const keys=['a','b','c','d','e','f','g','h'];
+const colors=['#3e91ff','#ff5e57','#83baff','#d6a6ff','#ff7694','#e6db65','#a4df75','#e5edf2'];
+const legacyProbeCount=4, statsPerProbe=3;
 let client=null, topic='', connection='idle', live=null, meta={}, retained=new Map(), recent=new Map(), generation=0, demo=false;
 const finite=v=>typeof v==='number'&&Number.isFinite(v), epoch=()=>Math.floor(Date.now()/1000);
 // Presentation settings are independent from connection credentials.
@@ -11,7 +14,7 @@ const settings={
  decimals:[0,1,2].includes(rawSettings.temperatureDecimals)?rawSettings.temperatureDecimals:0,
  graphHours:[1,6,24,168].includes(rawSettings.defaultGraphHours)?rawSettings.defaultGraphHours:6,
  showMqttSettings:rawSettings.showMqttSettings!==false,
- visible:keys.map(k=>rawSettings.probes?.[k]!==false),
+ visible:keys.map((key,index)=>index<legacyProbeCount?rawSettings.probes?.[key]!==false:rawSettings.probes?.[key]===true),
  trend:{
   enabled:rawTrend.enabled!==false,
   window:numeric(rawTrend.windowMinutes,15,1,1440)*60,
@@ -59,7 +62,8 @@ function trendData(){
 function trendFor(i,data){
  if(!settings.trend.enabled||!data||!finite(live?.values[i])||meta.avg===false)return null;
  const {sample,now,rows}=data,window=settings.trend.window;
- const points=rows.filter(([t,r])=>finite(r[1+i*3])).map(([t,r])=>[t,r[1+i*3]]);
+ const averageIndex=1+i*statsPerProbe;
+ const points=rows.filter(([,r])=>finite(r[averageIndex])).map(([t,r])=>[t,r[averageIndex]]);
  if(points.length<3)return null;
  const end=points.at(-1)[0];if(now-end>sample*1.5)return null;
  const selected=points.filter(([t])=>t>=end-window);
@@ -92,7 +96,15 @@ function parseLive(o){
 }
 function parseHistory(t,o){
  if(o?.v!==1||!finite(o.start)||!Number.isInteger(o.chunk)||!Number.isInteger(o.chunks)||o.chunk<0||o.chunk>=o.chunks||o.chunks>90||o.scale!==10||!Array.isArray(o.rows)||o.rows.length>4)return false;
- const rows=[];for(const r of o.rows){if(!Array.isArray(r)||r.length!==13||!Number.isInteger(r[0])||r[0]<o.start||r[0]>o.start+21600||r[0]>epoch()+120)continue;rows.push(r.map((v,i)=>i===0?v:finite(v)?v/10:null));}
+ const rows=[];
+ const latest=epoch()+120;
+ for(const row of o.rows){
+  if(!Array.isArray(row))continue;
+  const slots=(row.length-1)/statsPerProbe, timestamp=row[0];
+  if(!Number.isInteger(slots)||slots<legacyProbeCount||slots>keys.length||
+     !Number.isInteger(timestamp)||timestamp<o.start||timestamp>o.start+21600||timestamp>latest)continue;
+  rows.push(row.map((value,index)=>index===0?value:finite(value)?value/o.scale:null));
+ }
  retained.set(t,rows);if(retained.size>20000)retained.delete(retained.keys().next().value);return true;
 }
 function ingest(t,p){
@@ -135,7 +147,7 @@ function render(){
 }
 function series(){
  const now=epoch(),start=now-(Number($('period').value)||settings.graphHours)*3600,stat=Number($('stat').value)||0,earliest=now-Math.min(30,Math.max(1,Number(meta.days)||7))*86400,points=new Map();
- for(const rows of retained.values())for(const r of rows)if(r[0]>=Math.max(start,earliest)&&r[0]<=now+120)points.set(r[0],keys.map((_,i)=>r[1+i*3+stat]));
+ for(const rows of retained.values())for(const r of rows)if(r[0]>=Math.max(start,earliest)&&r[0]<=now+120)points.set(r[0],keys.map((_,i)=>r[1+i*statsPerProbe+stat]??null));
  if(stat===0)for(const [ep,v]of recent)if(ep>=start&&ep<=now+120)points.set(ep,v);
  return {start,end:now,points:[...points].sort((a,b)=>a[0]-b[0])};
 }
@@ -174,14 +186,21 @@ $('connect').onclick=async()=>{
  }catch(e){$('error').textContent=e.message;connection='offline';refresh();}
 };
 $('disconnect').onclick=()=>{stop();$('password').value='';refresh();};
-$('demo').onclick=()=>{stop();clearData();demo=true;topic='demo/01';const now=epoch();meta={v:1,rev:2026121601,names:{a:'Boiler supply',b:'Boiler return',c:'Storage',d:'Outside'},delta:[{name:'Boiler ΔT',from:'a',subtract:'b'}],sample:300,days:7};
- for(let i=288;i>=0;i--){const t=now-i*300;recent.set(t,[144+15*Math.sin(i/14),120+11*Math.sin(i/14),90+3*Math.sin(i/40),28+4*Math.sin(i/22)]);}
+$('demo').onclick=()=>{
+ stop();clearData();demo=true;topic='demo/01';
+ const now=epoch();
+ meta={v:1,rev:2026121601,names:{a:'Boiler supply',b:'Boiler return',c:'Storage',d:'Outside'},delta:[{name:'Boiler ΔT',from:'a',subtract:'b'}],sample:300,days:7};
+ const profiles=[[144,15,14],[120,11,14],[90,3,40],[28,4,22],[110,7,20],[105,5,24],[80,4,35],[68,2,30]];
+ const readingsAt=step=>profiles.map(([base,variation,period])=>base+variation*Math.sin(step/period));
+ for(let i=288;i>=0;i--)recent.set(now-i*300,readingsAt(i));
  // Demo-only completed aggregate rows for trend arrows.
  for(let j=1;j<=8;j++){
-  const ep=now-j*300,v=[144+15*Math.sin(j/14),120+11*Math.sin(j/14),90+3*Math.sin(j/40),28+4*Math.sin(j/22)];
+  const ep=now-j*300,v=readingsAt(j);
   retained.set('demo/'+j,[[ep,...v.flatMap(x=>[x,x-1,x+1])]]);
  }
- parseLive({id:'03',a:144.2,b:119.9,c:90.2,d:28.3,r:-69,ep:now});$('settings').open=false;refresh();};
+ parseLive({id:'03',a:144.2,b:119.9,c:90.2,d:28.3,e:110,f:105,g:80,h:68,r:-69,ep:now});
+ $('settings').open=false;refresh();
+};
 $('settings').hidden=!settings.showMqttSettings;$('period').value=String(settings.graphHours);
 $('period').onchange=draw;$('stat').onchange=draw;new ResizeObserver(draw).observe($('chart'));setInterval(refresh,1000);refresh();
 
