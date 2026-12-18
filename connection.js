@@ -1,0 +1,1 @@
+window.TEMP_PROBE_CONNECTION = {"enabled":true,"url":"wss://w029fdf5.aka.us-east-1.emqxsl.com:8084/mqtt","topic":"Troy/Test","username":"B8D61AB2E418-READ","password":"YvvAJ6EdPFB4n7H","stale":60,"autoConnect":true};
